@@ -81,6 +81,7 @@ struct SessionSwitch : Module {
 	float groupGain[GROUPS] = {};
 	bool groupBypass[GROUPS] = {false, false, false, false, false, false, false, false};
 	float groupBypassMix[GROUPS] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+	int groupOutputMode = 0; // 0 = Gate (Session Mod style), 1 = Pass-through
 	std::mt19937 rng{0x53535549u};
 	std::recursive_mutex dataMutex;
 
@@ -381,18 +382,27 @@ struct SessionSwitch : Module {
 		outputs[RUN_OUTPUT].setVoltage(running ? 10.f : 0.f);
 		outputs[RESET_OUTPUT].setVoltage(resetGate ? 10.f : 0.f);
 
-		// Group pass-through with 5 ms de-click smoothing.
+		// Group outputs.
+		// Mode 0 (default): Gate (Session Mod style) - 10V when running and group enabled, else 0V.
+		// Mode 1: Pass-through - input signal passed when enabled, with optional dry/bypass.
 		float sr = args.sampleRate > 0.f ? args.sampleRate : 44100.f;
 		float coeff = 1.f - std::exp(-1.f / (0.005f * sr));
 		const SceneData& s = scenes[cur];
 		for (int g = 0; g < GROUPS; g++) {
+			int outId = GROUP1_OUTPUT + g;
+			if (groupOutputMode == 0) {
+				outputs[outId].setChannels(1);
+				outputs[outId].setVoltage((running && s.groupEnabled[g]) ? 10.f : 0.f);
+				groupGain[g] = (running && s.groupEnabled[g]) ? 1.f : 0.f;
+				groupBypassMix[g] = 0.f;
+				continue;
+			}
 			float target = (running && s.groupEnabled[g]) ? 1.f : 0.f;
 			groupGain[g] += (target - groupGain[g]) * coeff;
 			if (!std::isfinite(groupGain[g]))
 				groupGain[g] = target;
 			int inId = GROUP1_INPUT + g;
 			int dryId = GROUP1_DRY_INPUT + g;
-			int outId = GROUP1_OUTPUT + g;
 			bool dryConn = inputs[dryId].isConnected();
 			bool inConn = inputs[inId].isConnected();
 			float targetBypass = (groupBypass[g] && dryConn) ? 1.f : 0.f;
@@ -440,6 +450,7 @@ struct SessionSwitch : Module {
 		for (int g = 0; g < GROUPS; g++)
 			json_array_append_new(gb, json_boolean(groupBypass[g]));
 		json_object_set_new(rootJ, "groupBypass", gb);
+		json_object_set_new(rootJ, "groupOutputMode", json_integer(groupOutputMode));
 		return rootJ;
 	}
 
@@ -461,6 +472,7 @@ struct SessionSwitch : Module {
 		clockPulse.reset();
 		resetPulse.reset();
 		for (int g = 0; g < GROUPS; g++) { groupGain[g] = 0.f; groupBypass[g] = false; groupBypassMix[g] = 0.f; }
+		groupOutputMode = 0;
 		syncEditorFromScene(0);
 		lastSelected = 0;
 	}
@@ -481,6 +493,7 @@ struct SessionSwitch : Module {
 		clockPulse.reset();
 		resetPulse.reset();
 		for (int g = 0; g < GROUPS; g++) { groupGain[g] = 0.f; groupBypass[g] = false; groupBypassMix[g] = 0.f; }
+		groupOutputMode = 0;
 		if (rootJ) {
 			json_t* scenesJ = json_object_get(rootJ, "scenes");
 			if (scenesJ && json_is_array(scenesJ)) {
@@ -514,6 +527,11 @@ struct SessionSwitch : Module {
 					json_t* v = json_array_get(gb, g);
 					if (v) groupBypass[g] = json_is_true(v) || (json_is_number(v) && json_number_value(v) != 0.0);
 				}
+			}
+			json_t* gm = json_object_get(rootJ, "groupOutputMode");
+			if (gm && json_is_integer(gm)) {
+				int m = (int)json_integer_value(gm);
+				groupOutputMode = (m == 1) ? 1 : 0;
 			}
 		}
 		int sel = selectedScene();
@@ -601,7 +619,17 @@ struct SessionSwitchWidget : ModuleWidget {
 		auto* m = dynamic_cast<SessionSwitch*>(module);
 		if (!m) return;
 		menu->addChild(new MenuSeparator);
-		menu->addChild(createSubmenuItem("Bypass", "", [=](Menu* sub) {
+		menu->addChild(createSubmenuItem("Group output mode", "", [=](Menu* sub) {
+			sub->addChild(createMenuItem("Gate (Session Mod style)", CHECKMARK(m->groupOutputMode == 0), [=]() {
+				std::lock_guard<std::recursive_mutex> l(m->dataMutex);
+				m->groupOutputMode = 0;
+			}));
+			sub->addChild(createMenuItem("Pass-through (input to output)", CHECKMARK(m->groupOutputMode == 1), [=]() {
+				std::lock_guard<std::recursive_mutex> l(m->dataMutex);
+				m->groupOutputMode = 1;
+			}));
+		}));
+		menu->addChild(createSubmenuItem("Bypass (pass-through mode)", "", [=](Menu* sub) {
 			for (int g = 0; g < SessionSwitch::GROUPS; g++) {
 				int gi = g;
 				sub->addChild(createMenuItem(string::f("Group %d Bypass", g + 1), CHECKMARK(m->groupBypass[gi]), [=]() {
