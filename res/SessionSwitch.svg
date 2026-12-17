@@ -38,6 +38,14 @@
 <text x="138.83" y="63.24" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G6 In</text>
 <text x="150.34" y="63.24" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G7 In</text>
 <text x="161.86" y="63.24" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G8 In</text>
+<text x="81.27" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G1 Dry</text>
+<text x="92.78" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G2 Dry</text>
+<text x="104.29" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G3 Dry</text>
+<text x="115.81" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G4 Dry</text>
+<text x="127.32" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G5 Dry</text>
+<text x="138.83" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G6 Dry</text>
+<text x="150.34" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G7 Dry</text>
+<text x="161.86" y="76.80" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">G8 Dry</text>
 <text x="10.16" y="90.63" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">Clock</text>
 <text x="21.67" y="90.63" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">Run</text>
 <text x="33.18" y="90.63" font-family="Arial, sans-serif" font-size="1.5" fill="#d7dde2" text-anchor="middle">Reset</text>

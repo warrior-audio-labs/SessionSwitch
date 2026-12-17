@@ -41,6 +41,8 @@ struct SessionSwitch : Module {
 		SCENE_SELECT_CV_INPUT, BPM_CV_INPUT, FOLLOW_ENABLE_CV_INPUT,
 		GROUP1_INPUT, GROUP2_INPUT, GROUP3_INPUT, GROUP4_INPUT,
 		GROUP5_INPUT, GROUP6_INPUT, GROUP7_INPUT, GROUP8_INPUT,
+		GROUP1_DRY_INPUT, GROUP2_DRY_INPUT, GROUP3_DRY_INPUT, GROUP4_DRY_INPUT,
+		GROUP5_DRY_INPUT, GROUP6_DRY_INPUT, GROUP7_DRY_INPUT, GROUP8_DRY_INPUT,
 		INPUTS_LEN
 	};
 	enum OutputId {
@@ -77,6 +79,8 @@ struct SessionSwitch : Module {
 	dsp::SchmittTrigger resetBtnTrig;
 	dsp::PulseGenerator clockPulse, resetPulse;
 	float groupGain[GROUPS] = {};
+	bool groupBypass[GROUPS] = {false, false, false, false, false, false, false, false};
+	float groupBypassMix[GROUPS] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
 	std::mt19937 rng{0x53535549u};
 	std::recursive_mutex dataMutex;
 
@@ -173,6 +177,14 @@ struct SessionSwitch : Module {
 		configInput(GROUP6_INPUT, "Group 6 Input");
 		configInput(GROUP7_INPUT, "Group 7 Input");
 		configInput(GROUP8_INPUT, "Group 8 Input");
+		configInput(GROUP1_DRY_INPUT, "Group 1 Dry Input");
+		configInput(GROUP2_DRY_INPUT, "Group 2 Dry Input");
+		configInput(GROUP3_DRY_INPUT, "Group 3 Dry Input");
+		configInput(GROUP4_DRY_INPUT, "Group 4 Dry Input");
+		configInput(GROUP5_DRY_INPUT, "Group 5 Dry Input");
+		configInput(GROUP6_DRY_INPUT, "Group 6 Dry Input");
+		configInput(GROUP7_DRY_INPUT, "Group 7 Dry Input");
+		configInput(GROUP8_DRY_INPUT, "Group 8 Dry Input");
 		configOutput(CLOCK_OUTPUT, "Clock Output");
 		configOutput(RUN_OUTPUT, "Run Output");
 		configOutput(RESET_OUTPUT, "Reset Output");
@@ -379,13 +391,25 @@ struct SessionSwitch : Module {
 			if (!std::isfinite(groupGain[g]))
 				groupGain[g] = target;
 			int inId = GROUP1_INPUT + g;
+			int dryId = GROUP1_DRY_INPUT + g;
 			int outId = GROUP1_OUTPUT + g;
-			bool conn = inputs[inId].isConnected();
-			int ch = conn ? inputs[inId].getChannels() : 1;
+			bool dryConn = inputs[dryId].isConnected();
+			bool inConn = inputs[inId].isConnected();
+			float targetBypass = (groupBypass[g] && dryConn) ? 1.f : 0.f;
+			groupBypassMix[g] += (targetBypass - groupBypassMix[g]) * coeff;
+			if (!std::isfinite(groupBypassMix[g]))
+				groupBypassMix[g] = targetBypass;
+			float mix = ssClampf(groupBypassMix[g], 0.f, 1.f);
+			int ch = 1;
+			if (mix >= 0.999f && dryConn) ch = inputs[dryId].getChannels();
+			else if (mix <= 0.001f && inConn) ch = inputs[inId].getChannels();
+			else ch = std::max(dryConn ? inputs[dryId].getChannels() : 0, inConn ? inputs[inId].getChannels() : 0);
 			ch = ch < 1 ? 1 : (ch > 16 ? 16 : ch);
 			outputs[outId].setChannels(ch);
 			for (int c = 0; c < ch; c++) {
-				float v = conn ? ssSan(inputs[inId].getVoltage(c)) : 0.f;
+				float normalV = inConn ? ssSan(inputs[inId].getVoltage(c)) : 0.f;
+				float dryV = dryConn ? ssSan(inputs[dryId].getVoltage(c)) : 0.f;
+				float v = normalV * (1.f - mix) + dryV * mix;
 				outputs[outId].setVoltage(ssClampf(v * groupGain[g], -10.f, 10.f), c);
 			}
 		}
@@ -412,18 +436,51 @@ struct SessionSwitch : Module {
 			json_array_append_new(scenesJ, o);
 		}
 		json_object_set_new(rootJ, "scenes", scenesJ);
+		json_t* gb = json_array();
+		for (int g = 0; g < GROUPS; g++)
+			json_array_append_new(gb, json_boolean(groupBypass[g]));
+		json_object_set_new(rootJ, "groupBypass", gb);
 		return rootJ;
+	}
+
+	void onReset() override {
+		Module::onReset();
+		std::lock_guard<std::recursive_mutex> lock(dataMutex);
+		initScenes();
+		running = false;
+		clockCountInBar = 0;
+		barsInScene = 0;
+		prevActiveScene = 0;
+		lastSelected = -1;
+		internalClockPhase = 0.f;
+		effBpmSnapshot = 120.f;
+		clockInTrig.reset();
+		runInTrig.reset();
+		resetInTrig.reset();
+		resetBtnTrig.reset();
+		clockPulse.reset();
+		resetPulse.reset();
+		for (int g = 0; g < GROUPS; g++) { groupGain[g] = 0.f; groupBypass[g] = false; groupBypassMix[g] = 0.f; }
+		syncEditorFromScene(0);
+		lastSelected = 0;
 	}
 
 	void dataFromJson(json_t* rootJ) override {
 		Module::dataFromJson(rootJ);
 		std::lock_guard<std::recursive_mutex> lock(dataMutex);
 		initScenes();
-		running = false;
+		running = paramVal(RUN_SWITCH_PARAM) > 0.5f;
 		clockCountInBar = 0;
 		barsInScene = 0;
 		internalClockPhase = 0.f;
-		for (int g = 0; g < GROUPS; g++) groupGain[g] = 0.f;
+		effBpmSnapshot = 120.f;
+		clockInTrig.reset();
+		runInTrig.reset();
+		resetInTrig.reset();
+		resetBtnTrig.reset();
+		clockPulse.reset();
+		resetPulse.reset();
+		for (int g = 0; g < GROUPS; g++) { groupGain[g] = 0.f; groupBypass[g] = false; groupBypassMix[g] = 0.f; }
 		if (rootJ) {
 			json_t* scenesJ = json_object_get(rootJ, "scenes");
 			if (scenesJ && json_is_array(scenesJ)) {
@@ -449,6 +506,13 @@ struct SessionSwitch : Module {
 							if (v) s.groupEnabled[g] = json_is_true(v) || (json_is_number(v) && json_number_value(v) != 0.0);
 						}
 					}
+				}
+			}
+			json_t* gb = json_object_get(rootJ, "groupBypass");
+			if (gb && json_is_array(gb)) {
+				for (int g = 0; g < GROUPS && g < (int) json_array_size(gb); g++) {
+					json_t* v = json_array_get(gb, g);
+					if (v) groupBypass[g] = json_is_true(v) || (json_is_number(v) && json_number_value(v) != 0.0);
 				}
 			}
 		}
@@ -522,6 +586,8 @@ struct SessionSwitchWidget : ModuleWidget {
 		addInput(createInputCentered<PJ301MPort>(Vec(200.f, 205.f), module, SessionSwitch::FOLLOW_ENABLE_CV_INPUT));
 		for (int i = 0; i < 8; i++)
 			addInput(createInputCentered<PJ301MPort>(Vec(240.f + (float) i * 34.f, 205.f), module, SessionSwitch::GROUP1_INPUT + i));
+		for (int i = 0; i < 8; i++)
+			addInput(createInputCentered<PJ301MPort>(Vec(240.f + (float) i * 34.f, 245.f), module, SessionSwitch::GROUP1_DRY_INPUT + i));
 
 		// Outputs y=285: clock/run/reset then group outputs
 		addOutput(createOutputCentered<PJ301MPort>(Vec(30.f, 285.f), module, SessionSwitch::CLOCK_OUTPUT));
@@ -534,6 +600,16 @@ struct SessionSwitchWidget : ModuleWidget {
 	void appendContextMenu(Menu* menu) override {
 		auto* m = dynamic_cast<SessionSwitch*>(module);
 		if (!m) return;
+		menu->addChild(new MenuSeparator);
+		menu->addChild(createSubmenuItem("Bypass", "", [=](Menu* sub) {
+			for (int g = 0; g < SessionSwitch::GROUPS; g++) {
+				int gi = g;
+				sub->addChild(createMenuItem(string::f("Group %d Bypass", g + 1), CHECKMARK(m->groupBypass[gi]), [=]() {
+					std::lock_guard<std::recursive_mutex> l(m->dataMutex);
+					m->groupBypass[gi] = !m->groupBypass[gi];
+				}));
+			}
+		}));
 		menu->addChild(new MenuSeparator);
 		menu->addChild(createMenuItem("Copy Selected Scene Settings to All Scenes", "", [=]() {
 			ssWithHistory(m, "copy selected scene settings to all scenes", [=]() {
