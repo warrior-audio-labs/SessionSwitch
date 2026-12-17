@@ -305,20 +305,21 @@ struct SessionSwitch : Module {
 			applyEditorToScene(sel);
 		}
 
-		// Run/reset (Session Mod: Run switch authoritative, Run input toggles).
+		// Run/reset. Run input follows gate when connected (high = run, low = stop).
+		// When no run input is connected, Run switch controls playback.
 		{
-			bool runSwitch = paramVal(RUN_SWITCH_PARAM) > 0.5f;
-			if (runSwitch != running) {
-				running = runSwitch;
+			bool wantRun = false;
+			if (inputs[RUN_INPUT].isConnected()) {
+				wantRun = ssSan(inputs[RUN_INPUT].getVoltage(0)) >= 1.f;
+				params[RUN_SWITCH_PARAM].setValue(wantRun ? 1.f : 0.f);
+			} else {
+				wantRun = paramVal(RUN_SWITCH_PARAM) > 0.5f;
+			}
+			if (wantRun != running) {
+				running = wantRun;
 				if (running && barsInScene == 0 && clockCountInBar == 0)
 					startScene(activeScene());
 			}
-		}
-		if (runInTrig.process(ssSan(inputs[RUN_INPUT].getVoltage(0)))) {
-			running = !running;
-			params[RUN_SWITCH_PARAM].setValue(running ? 1.f : 0.f);
-			if (running && barsInScene == 0 && clockCountInBar == 0)
-				startScene(activeScene());
 		}
 		if (resetBtnTrig.process(paramVal(RESET_BUTTON_PARAM)))
 			doReset();
